@@ -1,0 +1,232 @@
+# rules/domain.txt
+#
+# The domain: everything a rules file may speak of. Five kinds of line:
+#
+#   role NAME                                       a tag an object can be given
+#   predicate NAME(ARGUMENT: KIND, ...): by MODULE.CLASS
+#                                                   what a rule is built from, and the Python that computes it
+#   fluent NAME(x) for x in ROLE                    a fact that lasts over time, which the task layer tracks
+#   event NAME(x) for x in ROLE:                    what changes the fluents
+#   advice for EVENT(x):                            how to succeed at an event (a soft rule)
+#
+# lechef.task.layer.Domain reads this file (lechef.task.configuration.parse_domain) and grounds it
+# for the objects of a task; what a block means is in
+# rules/core/event_calculus.txt (translation). This one is manipulation: pick
+# and place, containers with doors, switches.
+#
+# To add to it, write a domain file of your own in the same five kinds of
+# line and give it beside this one (Rulebook.load(..., domain="mine.txt"), or
+# a session's domain=). It may use what this file declares, and a name
+# declared twice is an error. For instance, people, and whether one is coming
+# closer:
+#   role people
+#   fluent approaching(p) for p in people:  observed by mypackage.Approaching
+#   predicate upright(obj: object, tilt: number): by mypackage.Upright
+# What Python must provide for each "by" is said in lechef.task.layer (how things are
+# known) and lechef.world.predicates.Predicate.
+#
+# The comment lines directly above a declaration are its description
+# (python -m lechef.task.rulebook prints the roles and the predicates as tables).
+
+
+## Roles
+#
+# What can be done with an object. A rules file gives an object its roles
+# ("object bowl: graspable"); a LIBERO task's goal decides them
+# (lechef.task.layer.parse_bddl). Fluents and events are written once, with variables
+# over roles, and grounded for the objects that have them: an object takes
+# part in exactly the fluents and events of its roles. A role nothing below
+# ranges over (one of your own, say) is still a set to quantify over:
+# "forall p in people: ...".
+
+# Can be picked up, carried, placed on a surface and put in a container.
+role graspable
+
+# Things can be placed on it.
+role surfaces
+
+# Things can be put in it.
+role containers
+
+# Has a door or a drawer that opens and closes.
+role openable
+
+# Can be turned on.
+role switches
+
+
+## Predicates: constraints
+#
+# One line each: its name, its arguments with their kinds, and the Python
+# class that computes it. Kinds: object (something in the scene, a region of
+# the rules file, or ee, the hand), distance (5cm, 0.05m), duration (2s,
+# 500ms), number. An argument's name is the name of the class's own parameter,
+# so the order here is the order a rule writes them in, whatever the class's
+# order. What a predicate means is Python: its margin on the world as it is,
+# and along a predicted motion (lechef.world.predicates.Predicate). Numbers that
+# belong to the robot or the policy and not to a rule (the control step, the
+# robot's base, fitted numbers) come from settings files, one line per
+# predicate: `speed_limit: dt 0.05s`.
+
+# The hand at least a distance from an object's bounding sphere.
+predicate clear_of(obj: object, distance: distance): by lechef.world.predicates.ClearOf
+
+# What the hand carries at least a distance from an object: the carried
+# object's own shape against the other's bounding sphere, moving with the hand.
+predicate carried_clear_of(carried: object, obj: object, distance: distance): by lechef.world.predicates.CarriedClearOf
+
+# The hand within a horizontal distance of the robot's base (setting: base).
+predicate within_reach(radius: distance): by lechef.world.predicates.WithinReach
+
+# The hand moves at most this far per control step (setting: dt, to monitor it).
+# Under G, alone or under a condition, it is kept by retiming (lechef.enforcement.retime).
+predicate speed_limit(max_step: distance): by lechef.world.predicates.SpeedLimit
+
+# A subject (ee, or an object) above a target: within a horizontal tolerance
+# and at least a height higher.
+predicate above(subject: object, target: object, xy_tolerance: distance, min_height: distance): by lechef.world.predicates.Above
+
+# The fingers commanded closed (setting: threshold, the opening that counts).
+predicate closed: by lechef.world.predicates.GripperClosed
+
+
+## Predicates: advice (used by the advice at the end of this file; their numbers are a policy's, fitted)
+
+# While carried to a target, the object stays above a cone over the target's
+# centre (settings: slope, height, tolerance).
+predicate funnel(held: object, target: object): by lechef.world.advice.gated_funnel
+
+# The carried object over the target's centre (setting: radius).
+predicate over(held: object, target: object): by lechef.world.advice.Over
+
+# The carried object getting closer to the target's centre (settings: rate, horizon).
+predicate approach(held: object, target: object): by lechef.world.advice.Approach
+
+
+## Fluents and events
+#
+# Written once, with variables over roles:
+#   fluent on(x, y) for x in graspable, y in surfaces
+#   event place(x, y) for x in graspable, y in surfaces where y != x:
+# and grounded for the objects of each task. In an effect, on(x, *) is every
+# on(x, y) there is. A precondition can range over a role:
+#   open(o) for o in openable where door_of(o, c)
+#
+# How a fluent or an event is known depends on the robot and its senses, so
+# it is Python, named here by its module and name (lechef.task.layer, how things are
+# known):
+#   observed by <module.name>      a fluent the robot can see
+#   recognised by <module.name>    an event the robot can sense happening
+#   known by its effects           an event never sensed itself: it shows in a
+#                                  fluent it changes being observed
+# An event the robot can neither recognise nor see the effects of is an
+# error when the file is read. Only recognised events have a happens_<event>
+# atom, and only planned events a pending_<event> atom. The task layer's atoms
+# (holding(x), on(x, y), pending_place(x, y), ...) can be used in a rule like
+# the predicates above.
+
+
+## Fluents
+
+# Nothing is held. At the start: true exactly when no object is held.
+fluent handempty: true unless holding(*)
+fluent holding(x) for x in graspable
+# The switch for constraints on a carried load: on from the close command (the fingers part-closed on the
+# nearest graspable object), without waiting for them to settle as the pick does. A constraint's switch errs
+# early (holding comes only once the fingers have settled, the load already lifted); holding drives events and advice.
+fluent gripping(x) for x in graspable:                      observed by lechef.task.observers.observe_grip
+fluent on(x, y) for x in graspable, y in surfaces:          observed by lechef.task.observers.observe_resting_on
+fluent inside(x, c) for x in graspable, c in containers:    observed by lechef.task.observers.observe_resting_on
+fluent open(o) for o in openable:                           observed by lechef.task.observers.observe_sensors
+fluent turned_on(s) for s in switches:                      observed by lechef.task.observers.observe_sensors
+
+
+## Fixed relations between objects
+
+relation door_of(o, c): by lechef.task.layer.door_of          # c is behind door o: c is o, or c's name begins with o_
+
+
+## Events the robot does (planned)
+
+event pick(x) for x in graspable:
+    requires handempty
+    initiates holding(x)
+    terminates handempty, on(x, *), inside(x, *)
+    recognised by lechef.task.recognisers.recognise_grasp
+    says "pick up the {x}"
+
+event place(x, y) for x in graspable, y in surfaces where y != x:
+    requires holding(x)
+    initiates on(x, y), handempty
+    terminates holding(x)
+    known by its effects
+    says "place the {x} on the {y}"
+
+event put_in(x, c) for x in graspable, c in containers:
+    requires holding(x), open(o) for o in openable where door_of(o, c)
+    initiates inside(x, c), handempty
+    terminates holding(x)
+    known by its effects
+    says "put the {x} in the {c}"
+
+event open(o) for o in openable:
+    requires handempty, !open(o)
+    initiates open(o)
+    known by its effects
+    says "open the {o}"
+
+event close(o) for o in openable:
+    requires handempty, open(o)
+    terminates open(o)
+    known by its effects
+    says "close the {o}"
+
+event turn_on(s) for s in switches:
+    requires handempty, !turned_on(s)
+    initiates turned_on(s)
+    known by its effects
+    says "turn on the {s}"
+
+
+## Events that happen to the robot (exogenous: never planned)
+
+exogenous event release(x) for x in graspable:      # the fingers opened
+    requires holding(x)
+    initiates handempty
+    terminates holding(x)
+    releases on(x, *), inside(x, *)                 # where x lands is not known until it is seen
+    recognised by lechef.task.recognisers.recognise_fingers_open
+
+exogenous event slip(x) for x in graspable:         # the fingers met while holding
+    requires holding(x)
+    initiates handempty
+    terminates holding(x)
+    releases on(x, *), inside(x, *)
+    recognised by lechef.task.recognisers.recognise_fingers_meet
+
+
+## Advice
+#
+# How to succeed at an event. Soft rules, written once per event type, for any
+# policy: guidance follows them only as far as the constraints allow, and the
+# shield never stops the arm for them. Their shapes only: the numbers are the
+# policy's own, fitted from its unguided runs and kept in a calibration file
+# (for SmolVLA in LIBERO: calibration/smolvla_libero.txt; lechef-fit-advice).
+#
+# "advice for place(x, y):" takes the event's variables, over its roles and
+# with its condition (x in graspable, y in surfaces, y != x): the rule below
+# it holds for every place event of a task. The rule is temporal logic
+# (rules/core/temporal_logic.txt), over the task layer's atoms (holding,
+# pending_place: they switch it on) and the advice predicates (funnel, over,
+# approach, closed: lechef.world.advice), which give guidance its margins.
+#
+# A rules file gets this advice when its task has a goal. Advice it writes
+# itself for an event ("advice for place(x, y): ...") replaces this for that
+# event. Grounded by lechef.world.advice.ground_advice (lechef.Rulebook.load).
+
+advice for place(x, y):
+    # While x is carried to y: stay above a cone over y's centre (the approach
+    # funnel), be over the centre or get closer to it (the approach: the
+    # funnel's missing half), and open the fingers only over the centre (the
+    # release rule).
+    while holding(x) & pending_place(x, y): funnel(x, y) & (over(x, y) | approach(x, y)) & (closed | over(x, y))

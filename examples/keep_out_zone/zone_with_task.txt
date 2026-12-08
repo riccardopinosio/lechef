@@ -1,0 +1,22 @@
+# The keep-out zone of zone.txt, with the task stated in the file: for a setup that has no task file of its own
+# (another simulator, a robot). In LIBERO the session reads the task from LIBERO's file and zone.txt is enough;
+# given both, they must agree.
+
+# What is on the table, by the names the world gives them, and what the robot is doing.
+object akita_black_bowl_1: graspable
+object plate_1: surfaces
+goal: on(akita_black_bowl_1, plate_1)
+
+region zone: sphere, radius 3cm
+    centre: 0.120, 0.080, 1.090      # metres, world frame
+
+# The hand stays 5 cm from the zone's surface, always.
+clear: clear_of(zone, 5cm)
+constraint: G clear
+
+# What the hand carries stays 5 cm from it too, from the moment the fingers close on it and while it is held.
+constraint: forall x in graspable: while gripping(x) | holding(x): carried_clear_of(x, zone, 5cm)
+
+# The hand stays within 85 cm of the robot's base, measured horizontally.
+workspace: within_reach(85cm)
+constraint: G workspace

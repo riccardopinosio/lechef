@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace viewer</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e2e2e0;
+  --true: #2f9e5b; --false: #d44a4a; --unknown: #a8a8ad; --accent: #2c6fd6; --own: #e08a1e; --cursor: #111;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151517; --panel: #1e1e21; --ink: #ececef; --muted: #9a9aa2; --line: #2e2e33;
+          --true: #3fb56c; --false: #e2605f; --unknown: #6e6e76; --accent: #5b95f0; --own: #f0a040; --cursor: #fff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 13px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); }
+header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line);
+         padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+header h1 { font-size: 14px; margin: 0 8px 0 0; }
+header .meta { color: var(--muted); }
+button, select, input[type=text] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 5px; padding: 3px 8px; }
+button { cursor: pointer; } button:hover { border-color: var(--accent); }
+#slider { flex: 1 1 260px; }
+#stepLabel { font-family: var(--mono); min-width: 110px; }
+main { padding: 12px 14px; display: grid; gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+#top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+#cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; align-items: start; }
+@media (max-width: 900px) { #top { grid-template-columns: 1fr; } #cards { grid-template-columns: 1fr; } }
+#media { display: grid; gap: 8px; }
+video { width: 100%; max-height: 300px; background: #000; border-radius: 6px; }
+.views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.views svg { width: 100%; height: auto; background: var(--bg); border-radius: 6px; border: 1px solid var(--line); }
+.views .cap { color: var(--muted); font-size: 11px; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 4px; }
+#timelineCard { position: relative; }
+#timeline { width: 100%; display: block; cursor: crosshair; }
+#tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 5px;
+       padding: 4px 7px; font-size: 12px; display: none; max-width: 480px; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); word-break: break-word; }
+.mono { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.v { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 3px; color: #fff; font-family: var(--mono);
+     font-size: 11px; text-align: center; }
+.v.T { background: var(--true); } .v.F { background: var(--false); } .v.U { background: var(--unknown); }
+.chip { display: inline-block; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); font-size: 11px; margin: 1px 2px; }
+.chip.on { border-color: var(--accent); color: var(--accent); }
+.changed { outline: 2px solid var(--accent); outline-offset: -1px; }
+table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 11.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 2px 5px; text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; white-space: normal; word-break: break-word; min-width: 22ch; }
+th { color: var(--muted); font-weight: normal; position: sticky; top: 0; background: var(--panel); }
+td.pos { color: var(--true); } td.neg { color: var(--false); font-weight: 600; }
+.scroll { max-height: 360px; overflow: auto; }
+.tree { font-family: var(--mono); font-size: 12px; }
+.tree details { margin-left: 14px; } .tree > details { margin-left: 0; }
+.tree summary { cursor: pointer; list-style: none; padding: 1px 0; }
+.tree summary::-webkit-details-marker { display: none; }
+.tree summary::before { content: "▸ "; color: var(--muted); }
+.tree details[open] > summary::before { content: "▾ "; }
+.tree .leaf::before { content: "  "; }
+.tree .op { color: var(--accent); margin-right: 4px; }
+.tree .txt { color: var(--ink); }
+.tree .m { color: var(--muted); margin-left: 6px; }
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.plan span + span::before { content: " → "; color: var(--muted); }
+#summaryCard .lead { font-size: 14px; margin-bottom: 8px; }
+#summaryTable { font-family: inherit; font-size: 13px; }
+#summaryTable th, #summaryTable td { text-align: left; white-space: normal; vertical-align: top; padding: 5px 8px; }
+#summaryTable th { position: static; }
+#summaryTable td:first-child { min-width: 30ch; width: 34%; }
+#summaryTable th:nth-child(2), #summaryTable th:nth-child(3) { width: 21%; } #summaryTable th:nth-child(4), #summaryTable th:nth-child(5) { width: 12%; }
+#summaryTable tr.rule { cursor: pointer; } #summaryTable tr.rule:hover { background: var(--bg); }
+#summaryTable .src { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+#summaryTable td[data-step] { cursor: pointer; } #summaryTable td[data-step]:hover { text-decoration: underline; }
+.v.word { min-width: 0; padding: 1px 6px; font-family: inherit; }
+.bad { color: var(--false); font-weight: 600; }
+details.fold { margin-top: 8px; } details.fold > summary { cursor: pointer; color: var(--muted); }
+.explain { color: var(--muted); max-width: 90ch; margin: 6px 0 0; }
+.now { display: grid; grid-template-columns: 1fr max-content max-content; gap: 3px 10px; align-items: center; }
+.now .h { color: var(--muted); font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Trace viewer</h1>
+  <select id="traceSel" title="trace file"></select>
+  <span class="meta" id="title"></span>
+  <span style="flex-basis:100%;height:0"></span>
+  <button id="first" title="first step (Home)">⏮</button>
+  <button id="prevChange" title="previous change ([)">◀◆</button>
+  <button id="prev" title="step back (←, shift: 10)">◀</button>
+  <button id="play" title="play / pause (space)">▶</button>
+  <button id="next" title="step forward (→, shift: 10)">▶</button>
+  <button id="nextChange" title="next change (])">◆▶</button>
+  <button id="last" title="last step (End)">⏭</button>
+  <input id="slider" type="range" min="0" max="0" value="0">
+  <span id="stepLabel">step –</span>
+  <select id="speed" title="playback speed"><option value="0.25">¼×</option><option value="0.5">½×</option>
+    <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</header>
+<main>
+  <section class="card hidden" id="summaryCard">
+    <h2>What happened to each rule</h2>
+    <div class="lead" id="summaryLead"></div>
+    <table id="summaryTable"></table>
+    <details class="fold" data-fold="explain"><summary>commanded, measured: what the columns say</summary>
+      <p class="explain"><b>Commanded</b> is the motion that was asked for: at each control step, the step the action that went
+        out commands, as the library predicts it. This is what guidance and the shield act on, and what they answer for.
+        <b>Measured</b> is what the arm then did, as the monitor read it from the world at the next step. An arm does not do
+        exactly what it is told: a speed limit kept on every commanded step can read as broken in the measurements, by the
+        little the arm carried further. A rule broken as commanded is the library's failure; broken only as measured, it is
+        the gap between the command and the arm.</p>
+      <p class="explain"><b>Guidance</b>: the steps at which the policy's own plan broke the rule (within the margin guidance aims
+        for) and guidance changed it. <b>Shield</b>: the steps at which the shield refused the action about to go out because
+        of the rule, and drew another, shortened it, or held the arm. Click a cell to go to its first step.</p>
+    </details>
+  </section>
+  <section id="top">
+    <div class="card" id="media">
+      <h2>Scene</h2>
+      <video id="video" muted playsinline preload="auto" class="hidden"></video>
+      <div class="views">
+        <div><svg id="xy" viewBox="0 0 320 260"></svg><div class="cap">from above (x right, y up)</div></div>
+        <div><svg id="xz" viewBox="0 0 320 260"></svg><div class="cap">from the side (x right, z up)</div></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--muted)"></i>hand, episode</span>
+        <span><i style="background:hsl(200 55% 55%)"></i>objects that move (dotted: episode)</span>
+        <span><i style="background:var(--ink)"></i>hand, so far</span>
+        <span><i style="background:var(--own)"></i>policy's own chunk</span>
+        <span><i style="background:var(--accent)"></i>executed chunk (guided)</span>
+        <label><input type="checkbox" id="showDenoise"> repair at each denoising step</label>
+      </div>
+    </div>
+    <div class="card" id="infoCard">
+      <h2>Episode</h2>
+      <dl class="kv" id="info"></dl>
+      <details class="fold"><summary>settings as run</summary><dl class="kv" id="infoMore" style="margin-top:6px"></dl></details>
+      <details class="fold"><summary>the rules as formulas, and which layer reaches each</summary>
+        <div class="mono" id="rulesText" style="margin-top:6px"></div></details>
+    </div>
+  </section>
+  <section class="card" id="timelineCard">
+    <div class="row"><h2 style="margin:0">Timeline</h2>
+      <label><input type="checkbox" id="showConstant"> facts that never change</label>
+      <span class="muted">click or drag to move · hover for values · click a heading to unfold it</span>
+      <span class="legend" style="margin-left:auto">
+        <span><i style="background:var(--true);height:9px"></i>holds / kept</span>
+        <span><i style="background:var(--false);height:9px"></i>does not hold / broken</span>
+        <span><i style="background:var(--unknown);height:9px"></i>not known</span></span></div>
+    <canvas id="timeline"></canvas>
+  </section>
+  <section id="cards">
+    <div class="card"><h2>The rules at this step</h2>
+      <div id="rulesNow"></div>
+      <details class="fold" data-fold="tree"><summary>each rule taken apart (the formula as a tree)</summary>
+        <div class="row" style="margin-top:6px"><label><input type="checkbox" id="hideTrue" checked> hide parts true at every step</label>
+          <button id="expandAll">expand</button><button id="collapseAll">collapse</button></div>
+        <div class="muted" style="margin-bottom:4px">Each part's truth from this step on, with the rest of the episode known:
+          “always …” is false at every step before its last break. <span class="v T">T</span> true
+          <span class="v F">F</span> false <span class="v U">U</span> not known.</div>
+        <div class="tree scroll" id="tree"></div></details>
+      <details class="fold" data-fold="monitor"><summary>the monitor: what is still owed, and which layer takes it</summary>
+        <div id="monitor" style="margin-top:6px"></div></details></div>
+    <div class="card"><h2>The task at this step</h2><div id="layer"></div></div>
+    <div class="card"><h2>What guidance and the shield did at this step</h2>
+      <div id="guidance"></div></div>
+    <div class="card"><h2>The action that went out</h2><div id="policy"></div></div>
+  </section>
+</main>
+<div id="tip"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const letter = v => v === true ? "T" : v === false ? "F" : "U";
+const badge = v => `<span class="v ${v}">${v}</span>`;
+const BIG = 1e5;
+function num(x, d = 4) {
+  if (x === null || x === undefined) return "–";
+  if (x >= BIG) return "+∞"; if (x <= -BIG) return "−∞";
+  return (+x).toFixed(d);
+}
+
+let T = null, t = 0, n = 0, rows = [], playing = null, fps = 20, videoReady = false, treeNodes = [];
+const folds = {explain: false, tree: false, monitor: false, facts: false, margins: true, chunk: false};   // which details are open
+const fold = (key, summary, html) =>
+  `<details class="fold" data-fold="${key}"${folds[key] ? " open" : ""}><summary>${summary}</summary>${html}</details>`;
+document.addEventListener("toggle", ev => { const k = ev.target.dataset && ev.target.dataset.fold; if (k) folds[k] = ev.target.open; }, true);
+const cm = (x, d = 2) => (x * 100).toFixed(d) + " cm";
+const plural = (k, word = "step") => `${k} ${word}${k === 1 ? "" : "s"}`;
+const spans = (runs, most = 3) => runs.slice(0, most).map(([a, b]) => a === b ? a : `${a}–${b}`).join(", ") + (runs.length > most ? ", …" : "");
+const ruleName = r => (r.name ? r.name + ": " : "") + (r.doc || r.source || r.text);
+const shieldDid = k => k === undefined || k === null || k === 0 ? null : k === -1 ? "held the arm" : k === -3 ? "shortened the step" : `drew again (${k})`;
+
+// ---- loading ---------------------------------------------------------------
+function bytesOf(base64) {
+  const text = atob(base64), out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out;
+}
+async function init() {
+  const sel = $("traceSel"), embedded = $("embedded");
+  if (embedded) {                                    // an exported page: the trace and the video are inside it
+    const E = JSON.parse(embedded.textContent);
+    sel.innerHTML = `<option>${esc(E.name)}</option>`; sel.disabled = true;
+    const unzipped = new Blob([bytesOf(E.trace)]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const video = E.video ? URL.createObjectURL(new Blob([bytesOf(E.video)], {type: E.video_type})) : null;
+    return show(await new Response(unzipped).json(), video);
+  }
+  const list = await (await fetch("/api/traces")).json();
+  sel.innerHTML = list.map(x => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join("");
+  sel.onchange = () => load(sel.value, list.find(x => x.name === sel.value).video);
+  if (list.length) load(list[0].name, list[0].video);
+}
+
+async function load(name, hasVideo) {
+  stop();
+  const trace = await (await fetch("/api/trace?name=" + encodeURIComponent(name))).json();
+  show(trace, hasVideo ? "/video?name=" + encodeURIComponent(name) : null);
+}
+
+function show(trace, videoUrl) {
+  stop();
+  T = trace;
+  n = T.steps.length; t = 0;
+  const meta = T.header.meta || {}, fin = (T.summary && T.summary.final) || {};
+  fps = meta.fps || 20;
+  $("title").textContent = [meta.suite, meta.task !== undefined ? "task " + meta.task : null,
+    meta.episode !== undefined ? "episode " + meta.episode : null, meta.arm,
+    fin.success === undefined ? null : (fin.success ? "success" : "failure")].filter(x => x !== null && x !== undefined).join(" · ");
+  const kv = o => Object.entries(o).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) =>
+    `<dt>${esc(k)}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("");
+  const {instruction, policy, rules: rulesFile, suite, task, episode, seed, arm, fps: _fps, ...rest} = meta;
+  $("info").innerHTML = kv({task: instruction ?? task, outcome: fin.success === undefined ? null : fin.success ? "done" : "not done",
+    steps: `${n} (${(n / fps).toFixed(1)} s)`, rules: rulesFile ? String(rulesFile).split("/").pop() : null, policy,
+    "the policy ran": arm === "plain" || T.header.options.enabled === false ? "alone: the rules only measured" : "under the rules",
+    recorded: T.header.created});
+  $("infoMore").innerHTML = kv({"rules file": rulesFile, suite, "task number": task, "starting state": episode, seed, ...rest,
+    ...Object.fromEntries(Object.entries(fin).filter(([k]) => k !== "success").map(([k, v]) => ["final " + k, v])),
+    ...Object.fromEntries(Object.entries(T.header.options).map(([k, v]) => ["option: " + k, v])), "trace version": T.header.version});
+  $("rulesText").textContent = T.header.rules + "\n\n" + T.header.report;
+  $("slider").max = Math.max(0, n - 1);
+  const video = $("video");
+  videoReady = false;
+  if (videoUrl) {
+    video.classList.remove("hidden");
+    video.src = videoUrl;
+    video.onloadeddata = () => { videoReady = true; seekVideo(); };
+  } else { video.classList.add("hidden"); video.removeAttribute("src"); video.load(); }
+  computeBounds(); buildTree(); buildRows(); renderSummary();
+  setStep(0);
+}
+
+// ---- the summary: one line per rule ------------------------------------------
+function amount(worst) {
+  if (!worst) return "";
+  return worst.unit === "m" ? `, by at most ${cm(Math.abs(worst.margin))}` : `, lowest margin ${num(worst.margin)} of ${esc(worst.atom)}`;
+}
+function reading(side) {                               // one side of a rule, commanded or measured, as a table cell
+  if (!side) return `<td class="muted">not recorded</td>`;
+  const at = side.first === null || side.first === undefined ? "" : ` data-step="${side.first}"`;
+  if (side.steps === null) {                           // a rule that is not "always …": one verdict over the episode
+    return side.verdict === "kept" ? `<td><span class="v word T">holds</span> over the episode</td>`
+      : side.verdict === "broken" ? `<td><span class="v word F">fails</span> over the episode</td>`
+      : `<td><span class="v word U">not judged</span></td>`;
+  }
+  const scope = side.applies === null ? `all ${plural(n)}` : `the ${plural(side.applies)} it applied to`;
+  let text;
+  if (side.verdict === "kept") text = side.applies === 0 ? `<span class="v word U">never applied</span>`
+    : side.unknown ? `<span class="v word T">not broken</span> on any step it could be judged on <span class="muted">(${side.judged} of ${side.judged + side.unknown})</span>`
+    : `<span class="v word T">kept</span> on ${scope}`;
+  else if (side.verdict === "broken") text = `<span class="v word F">broken</span> on ${plural(side.broken)}` +
+    `<span class="muted"> (${spans(side.runs)})</span>${amount(side.worst)}` +
+    (side.applies === null ? "" : `<span class="muted">; it applied on ${side.applies}</span>`);
+  else text = `<span class="v word U">not judged</span> <span class="muted">its parts have no value at a control step</span>`;
+  if (side.unknown && side.verdict === "broken") text += `<span class="muted">; not judged on ${side.unknown}</span>`;
+  return `<td${at}>${text}</td>`;
+}
+function renderSummary() {
+  const R = T.rules, card = $("summaryCard");
+  card.classList.toggle("hidden", !R);
+  if (!R) return;
+  const brokenAsked = R.rules.filter(r => r.role !== "advice" && r.commanded && r.commanded.verdict === "broken").length;
+  const brokenSeen = R.rules.filter(r => r.role !== "advice" && r.measured.verdict === "broken").length;
+  const constraints = R.rules.filter(r => r.role !== "advice").length;
+  const lead = [R.success === null ? `${plural(R.steps)}` : `Task ${R.success ? "done" : "<span class='bad'>not done</span>"} in ${plural(R.steps)}`];
+  if (T.steps.some(s => s.commanded)) lead.push(brokenAsked ? `<span class="bad">${plural(brokenAsked, "rule")} broken as commanded</span>`
+    : `no rule broken as commanded`);
+  lead.push(brokenSeen ? `${brokenSeen} of ${plural(constraints, "rule")} broken as measured` : `no rule broken as measured`);
+  if (R.shield) { const k = R.shield.redrawn + R.shield.slowed + R.shield.held;
+    lead.push(k ? `the shield refused the action at ${plural(k)} (drew again ${R.shield.redrawn}, shortened ${R.shield.slowed}, held ${R.shield.held})`
+      : "the shield let every action through"); }
+  else lead.push("no shield");
+  if (!R.guided) lead.push("guidance off");
+  $("summaryLead").innerHTML = lead.join(" · ");
+  const row = r => {
+    const g = r.guidance, sh = r.shield;
+    const name = `<div>${esc(ruleName(r))}${r.role === "advice" ? ' <span class="chip">advice</span>' : ""}</div>` +
+      (r.doc && r.source ? `<div class="src">${esc(r.source)}${r.line ? ` · line ${r.line}` : ""}</div>` : "") +
+      (!r.doc && r.source ? `<div class="src">${r.line ? `line ${r.line} · ` : ""}${esc(r.text)}</div>` : "");
+    const gcell = !g ? `<td class="muted">off</td>` : !(g.changed || g.unrepaired) ? `<td class="muted">nothing to change</td>`
+      : `<td data-step="${g.first}">changed the plan at ${plural(g.changed)}` +
+        (g.unrepaired ? `<br><span class="bad">the plan still broke it at ${g.unrepaired}</span>` : "") + `</td>`;
+    const scell = !R.shield ? `<td class="muted">off</td>` : !sh ? `<td class="muted">not recorded per rule</td>`
+      : !sh.refused ? `<td class="muted">never refused</td>` : `<td data-step="${sh.first}">refused at ${plural(sh.refused)}</td>`;
+    return `<tr class="rule"${r.first === null ? "" : ` data-step="${r.first}"`} title="${esc(r.text)}"><td>${name}</td>` +
+      reading(r.commanded) + reading(r.measured) + gcell + scell + `</tr>`;
+  };
+  const ordered = [...R.rules.filter(r => r.role !== "advice"), ...R.rules.filter(r => r.role === "advice")];
+  $("summaryTable").innerHTML = `<tr><th>rule</th><th>as commanded</th><th>as measured</th><th>guidance</th><th>shield</th></tr>` +
+    ordered.map(row).join("");
+}
+$("summaryTable").addEventListener("click", ev => {
+  const cell = ev.target.closest("[data-step]");
+  if (cell) { stop(); setStep(+cell.dataset.step); $("timelineCard").scrollIntoView({behavior: "smooth", block: "nearest"}); }
+});
+
+// ---- stepping --------------------------------------------------------------
+function setStep(k, fromVideo = false) {
+  if (!T || !n) return;
+  t = Math.max(0, Math.min(n - 1, k));
+  $("slider").value = t;
+  $("stepLabel").textContent = `step ${t} / ${n - 1}`;
+  if (!fromVideo) seekVideo();
+  drawScene(); drawTimeline(); renderRulesNow(); renderLayer(); renderTree(); renderMonitor(); renderGuidance(); renderPolicy();
+}
+function seekVideo() {
+  const v = $("video");
+  if (videoReady && v.paused) v.currentTime = Math.min((t + 0.5) / fps, Math.max(0, v.duration - 0.01));
+}
+function changed(k) {
+  if (k <= 0 || k >= n) return false;
+  const a = T.steps[k - 1], b = T.steps[k];
+  if (b.monitor.violated) return true;
+  if (b.layer && (b.layer.happened.length || b.layer.pending !== a.layer.pending || b.layer.fingers !== a.layer.fingers)) return true;
+  for (const name in b.atoms) if (b.atoms[name].value !== a.atoms[name].value) return true;
+  for (const r of (T.rules ? T.rules.rules : []))
+    if (r.commanded && r.commanded.steps[k] !== r.commanded.steps[k - 1]) return true;
+  if (shieldDid((b.sampler.stats || {}).shield) !== shieldDid((a.sampler.stats || {}).shield)) return true;
+  return b.sampler.guided !== a.sampler.guided;
+}
+function jump(dir) {
+  for (let k = t + dir; k >= 0 && k < n; k += dir) if (changed(k)) return setStep(k);
+  setStep(dir > 0 ? n - 1 : 0);
+}
+function play() {
+  if (playing) return stop();
+  if (t >= n - 1) setStep(0);
+  $("play").textContent = "⏸";
+  const speed = +$("speed").value, v = $("video");
+  if (videoReady) {
+    v.playbackRate = speed; v.currentTime = (t + 0.5) / fps; v.play();
+    const tick = () => { if (!playing) return; const k = Math.floor(v.currentTime * fps);
+      if (k !== t) setStep(k, true); if (v.ended || k >= n - 1) return stop(); playing = requestAnimationFrame(tick); };
+    playing = requestAnimationFrame(tick);
+  } else {
+    playing = setInterval(() => { if (t >= n - 1) return stop(); setStep(t + 1); }, 1000 / (fps * speed));
+  }
+}
+function stop() {
+  if (!playing) return;
+  cancelAnimationFrame(playing); clearInterval(playing); playing = null;
+  $("video").pause(); $("play").textContent = "▶";
+}
+
+// ---- the scene -------------------------------------------------------------
+let bounds = null, movers = [];
+function computeBounds() {
+  const pts = [], first = T.steps[0].world.objects;
+  movers = Object.keys(first).filter(name => T.steps.some(s => s.world.objects[name] &&
+    s.world.objects[name].position.some((x, i) => Math.abs(x - first[name].position[i]) > 0.01)));
+  for (const s of T.steps) {
+    pts.push(s.world.ee);
+    for (const m of movers) if (s.world.objects[m]) pts.push(s.world.objects[m].position);
+    for (const key of ["final", "policy"]) { const c = s.sampler[key]; if (c) pts.push(...c.path); }
+  }
+  const lo = [0, 1, 2].map(i => Math.min(...pts.map(p => p[i])) - 0.08);
+  const hi = [0, 1, 2].map(i => Math.max(...pts.map(p => p[i])) + 0.08);
+  bounds = {lo, hi};
+}
+function projector(svg, ax, ay) {
+  const W = 320, H = 260, pad = 10;
+  const sx = (W - 2 * pad) / (bounds.hi[ax] - bounds.lo[ax]), sy = (H - 2 * pad) / (bounds.hi[ay] - bounds.lo[ay]);
+  const s = Math.min(sx, sy);
+  const ox = pad + ((W - 2 * pad) - s * (bounds.hi[ax] - bounds.lo[ax])) / 2;
+  const oy = pad + ((H - 2 * pad) - s * (bounds.hi[ay] - bounds.lo[ay])) / 2;
+  return {s, x: p => ox + s * (p[ax] - bounds.lo[ax]), y: p => H - (oy + s * (p[ay] - bounds.lo[ay]))};
+}
+function polyline(P, pts, color, width, dash = "", opacity = 1) {
+  if (!pts || !pts.length) return "";
+  return `<polyline fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${dash}" opacity="${opacity}"
+    stroke-linejoin="round" points="${pts.map(p => P.x(p).toFixed(1) + "," + P.y(p).toFixed(1)).join(" ")}"/>`;
+}
+function drawView(id, ax, ay) {
+  const svg = $(id), P = projector(svg, ax, ay), s = T.steps[t], parts = [];
+  const muted = css("--muted"), ink = css("--ink"), own = css("--own"), acc = css("--accent");
+  for (const [name, o] of Object.entries(s.world.objects)) {
+    const c = o.position, e = o.extent;
+    if (name === "zone") {
+      parts.push(`<circle cx="${P.x(c)}" cy="${P.y(c)}" r="${P.s * e[0]}" fill="${css("--false")}" fill-opacity=".18"
+        stroke="${css("--false")}"><title>${esc(name)}</title></circle>`);
+    } else {
+      const corner = [0, 0, 0];
+      corner[ax] = c[ax] - e[ax]; corner[ay] = c[ay] + e[ay];          // left, top
+      const x = P.x(corner), y = P.y(corner), w = 2 * e[ax] * P.s, h = 2 * e[ay] * P.s;
+      parts.push(`<rect x="${x}" y="${y}" width="${Math.max(w, 1)}" height="${Math.max(h, 1)}" fill="none" stroke="${muted}"
+        stroke-width="1"><title>${esc(name)}</title></rect>`);
+      parts.push(`<text x="${x + 2}" y="${y - 2}" font-size="8" fill="${muted}">${esc(name.replace(/_\d+$/, ""))}</text>`);
+    }
+  }
+  for (const m of movers) {
+    const path = T.steps.map(x => x.world.objects[m] ? x.world.objects[m].position : null).filter(p => p);
+    parts.push(polyline(P, path, hue(m), 1, "2 2", 0.6));
+    parts.push(polyline(P, path.slice(0, t + 1), hue(m), 1.8));
+  }
+  const all = T.steps.map(x => x.world.ee);
+  parts.push(polyline(P, all, muted, 1, "", 0.5));
+  parts.push(polyline(P, all.slice(0, t + 1), ink, 1.5));
+  if ($("showDenoise").checked) for (const d of s.sampler.denoise || []) parts.push(polyline(P, d.after.path, acc, 0.8, "", 0.35));
+  if (s.sampler.policy) parts.push(polyline(P, s.sampler.policy.path, own, 2, "4 3"));
+  if (s.sampler.final) parts.push(polyline(P, s.sampler.final.path, s.sampler.guided ? acc : own, 2));
+  const e = s.world.ee;
+  parts.push(`<circle cx="${P.x(e)}" cy="${P.y(e)}" r="3.5" fill="${ink}"><title>hand, opening ${num(s.world.opening, 3)}</title></circle>`);
+  svg.innerHTML = parts.join("");
+}
+function drawScene() { drawView("xy", 0, 1); drawView("xz", 0, 2); }
+
+// ---- the timeline ----------------------------------------------------------
+const LABEL = 280, ROW = 13, HEAD = 17;
+const openSections = new Set(["the rules, step by step"]);   // the timeline opens on the rules; a heading unfolds its group
+function hue(str) { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 55%)`; }
+function buildRows() {
+  rows = [];
+  const S = T.steps, showConstant = $("showConstant").checked;
+  const section = label => rows.push({section: label});
+  section("world");
+  rows.push({label: "gripper opening (commanded state)", kind: "level", get: k => S[k].world.opening,
+             extra: k => "0 closed, 1 open"});
+  for (const m of movers) {
+    const z0 = S[0].world.objects[m].position[2];
+    rows.push({label: m + ": height change", kind: "level", scale: 0.15,
+               get: k => S[k].world.objects[m] ? S[k].world.objects[m].position[2] - z0 : null,
+               extra: k => "metres above its start; full shade = 15 cm"});
+  }
+  if (S.length && S[0].layer) {
+    section("the task");
+    rows.push({label: "fingers", kind: "cat", get: k => S[k].layer.fingers});
+    rows.push({label: "next step of the task", kind: "cat", get: k => S[k].layer.pending});
+    rows.push({label: "events inferred", kind: "tick", get: k => S[k].layer.happened.join(", ")});
+    const names = Object.keys(S[0].layer.fluents).sort();
+    for (const f of names) {
+      const first = S[0].layer.fluents[f];
+      const varies = S.some(s => s.layer.fluents[f] !== first);
+      if (varies || showConstant) rows.push({label: f, kind: "bool", get: k => S[k].layer.fluents[f]});
+    }
+  }
+  section("what the rules are made of (as measured)");
+  for (const a of T.header.atoms)
+    rows.push({label: a.name, kind: "bool", get: k => S[k].atoms[a.name].value,
+               extra: k => "margin " + num(S[k].atoms[a.name].margin) + " · " + a.kind + (a.polarity ? " · " + a.polarity : "")});
+  section("the rules, step by step");
+  const words = {T: "kept", F: "broken", U: "not known", "-": "no plan sampled at this step"};
+  const tree = T.header.tree, root = tree.nodes[tree.root];
+  const listed = T.rules ? T.rules.rules : (root.op === "and" ? root.children : [root.id]).map(id => ({id, text: tree.nodes[id].text, measured: {steps: null}}));
+  for (const r of listed) {
+    const whole = T.summary ? T.summary.truth[String(r.id)] : null, m = r.measured.steps, c = r.commanded && r.commanded.steps;
+    if (c) rows.push({label: ruleName(r), kind: "truth", get: k => c[k], show: k => words[c[k]],
+                      extra: k => "as commanded: the step the action at this step asks for"});
+    if (m) rows.push({label: c ? "    as measured" : ruleName(r), kind: "truth", get: k => m[k], show: k => words[m[k]],
+                      extra: k => "as measured: the world as the monitor read it at this step" + (c ? " (the outcome of the step before)" : "")});
+    else rows.push({label: ruleName(r), kind: "truth", get: k => whole ? whole[k] : "U", show: k => whole ? {T: "holds", F: "fails", U: "not known"}[whole[k]] : "not known",
+                    extra: k => "from this step on, with the rest of the episode known"});
+  }
+  rows.push({label: "the monitor found a rule broken", kind: "tick", get: k => S[k].monitor.violated ? "broken, as measured" : ""});
+  section("guidance and the shield");
+  rows.push({label: "the policy's own plan broke a rule", kind: "bool",
+             get: k => S[k].sampler.policy ? S[k].sampler.policy.value < 0 : null, show: k => S[k].sampler.policy ? (S[k].sampler.policy.value < 0 ? "yes" : "no") : "not recorded",
+             extra: k => S[k].sampler.policy ? "its value " + num(S[k].sampler.policy.value) + " (negative: broken, within the margin guidance aims for)" : ""});
+  rows.push({label: "the plan that went out broke a rule", kind: "loss", get: k => S[k].sampler.final ? S[k].sampler.final.loss : null,
+             show: k => S[k].sampler.final ? (S[k].sampler.final.loss > 0 ? "yes: guidance did not repair it" : "no") : "no plan sampled",
+             extra: k => S[k].sampler.final ? "value " + num(S[k].sampler.final.value) : ""});
+  rows.push({label: "the shield refused the action", kind: "cat", get: k => shieldDid((S[k].sampler.stats || {}).shield),
+             show: k => shieldDid((S[k].sampler.stats || {}).shield) || ((S[k].sampler.stats || {}).shield === 0 ? "no: it passed" : "no shield")});
+  if (S.some(s => !s.sampler.called)) rows.push({label: "the policy sampled a plan", kind: "bool", get: k => S[k].sampler.called});
+  const built = rows; rows = [];                        // keep the rows of the open groups; a folded group is its heading
+  let head = null;
+  for (const r of built) {
+    if (r.section) { head = r; r.count = 0; r.open = openSections.has(r.section); rows.push(r); }
+    else { head.count++; if (head.open) rows.push(r); }
+  }
+  sizeTimeline();
+}
+function sizeTimeline() {
+  const c = $("timeline"), ratio = window.devicePixelRatio || 1;
+  const h = rows.reduce((a, r) => a + (r.section ? HEAD : ROW), 4);
+  c.style.height = h + "px";
+  c.width = c.clientWidth * ratio; c.height = h * ratio;
+  c.getContext("2d").setTransform(ratio, 0, 0, ratio, 0, 0);
+}
+function cellColor(row, v) {
+  if (row.kind === "bool") return v === true ? css("--true") : v === false ? css("--false") : css("--unknown");
+  if (row.kind === "truth") return v === "T" ? css("--true") : v === "F" ? css("--false") : v === "U" ? css("--unknown") : null;
+  if (row.kind === "cat") return v === null || v === undefined ? null : hue(v);
+  if (row.kind === "tick") return v ? css("--ink") : null;
+  if (row.kind === "loss") return v === null ? null : v > 0 ? css("--false") : css("--true");
+  if (row.kind === "level") return v === null || v === undefined ? null : css("--accent");
+  return null;
+}
+function drawTimeline() {
+  const c = $("timeline"), g = c.getContext("2d"), W = c.clientWidth;
+  g.clearRect(0, 0, W, c.height);
+  const cw = (W - LABEL) / Math.max(1, n);
+  let y = 2;
+  g.font = "11px system-ui, sans-serif"; g.textBaseline = "middle";
+  for (const r of rows) {
+    if (r.section) {
+      g.fillStyle = css("--muted"); g.font = "600 11px system-ui, sans-serif";
+      g.fillText((r.open ? "▾ " : "▸ ") + r.section.toUpperCase() + (r.open ? "" : "  ·  " + r.count + (r.count === 1 ? " row" : " rows")),
+                 4, y + HEAD / 2 + 1); g.font = "11px system-ui, sans-serif";
+      y += HEAD; continue;
+    }
+    g.fillStyle = css("--ink");
+    const indent = r.label.length - r.label.trimStart().length, name = r.label.trim();
+    const label = name.length > 46 - indent ? name.slice(0, 45 - indent) + "…" : name;
+    if (indent) g.fillStyle = css("--muted");
+    g.fillText(label, 4 + indent * 4, y + ROW / 2);
+    let start = 0, prev = r.get(0);
+    const flush = (a, b, v) => {
+      const col = cellColor(r, v);
+      if (!col) return;
+      g.fillStyle = col;
+      if (r.kind === "tick") { for (let k = a; k < b; k++) g.fillRect(LABEL + k * cw, y + 1, Math.max(1.5, cw), ROW - 2); }
+      else if (r.kind === "level") { for (let k = a; k < b; k++) { const x = r.get(k), f = Math.max(0, Math.min(1, x / (r.scale || 1)));
+        g.globalAlpha = 0.1 + 0.9 * f; g.fillRect(LABEL + k * cw, y + 2, Math.max(cw, 1), ROW - 4); } g.globalAlpha = 1; }
+      else if (r.kind === "loss") { g.globalAlpha = v > 0 ? 1 : 0.25; g.fillRect(LABEL + a * cw, y + 2, (b - a) * cw, ROW - 4); g.globalAlpha = 1; }
+      else g.fillRect(LABEL + a * cw, y + 2, (b - a) * cw, ROW - 4);
+      if (r.kind === "cat" && (b - a) * cw > 40) { g.fillStyle = "#fff"; g.fillText(String(v).slice(0, Math.floor((b - a) * cw / 6)), LABEL + a * cw + 3, y + ROW / 2); }
+    };
+    for (let k = 1; k <= n; k++) {
+      const v = k < n ? r.get(k) : undefined;
+      const same = r.kind === "level" ? (k < n && (v === null) === (prev === null)) : r.kind === "loss" ? (k < n && (v > 0) === (prev > 0) && (v === null) === (prev === null)) : v === prev;
+      if (k === n || !same) { flush(start, k, prev); start = k; prev = v; }
+    }
+    y += ROW;
+  }
+  g.strokeStyle = css("--cursor"); g.lineWidth = 1.5;
+  const x = LABEL + (t + 0.5) * cw;
+  g.beginPath(); g.moveTo(x, 0); g.lineTo(x, y); g.stroke();
+}
+function timelineHit(ev) {
+  const c = $("timeline"), rect = c.getBoundingClientRect();
+  const x = ev.clientX - rect.left, yy = ev.clientY - rect.top;
+  const k = Math.floor((x - LABEL) / ((c.clientWidth - LABEL) / Math.max(1, n)));
+  let y = 2, row = null;
+  for (const r of rows) { const h = r.section ? HEAD : ROW; if (yy >= y && yy < y + h) { row = r; break; } y += h; }
+  return {k, row, inPlot: x >= LABEL};
+}
+function setupTimeline() {
+  const c = $("timeline"), tip = $("tip");
+  let dragging = false;
+  c.addEventListener("mousedown", ev => {
+    const h = timelineHit(ev);
+    if (h.row && h.row.section) {                       // a heading: fold or unfold its group
+      openSections.has(h.row.section) ? openSections.delete(h.row.section) : openSections.add(h.row.section);
+      buildRows(); drawTimeline(); return;
+    }
+    if (h.inPlot) { dragging = true; stop(); setStep(h.k); }
+  });
+  window.addEventListener("mouseup", () => dragging = false);
+  c.addEventListener("mousemove", ev => {
+    const h = timelineHit(ev);
+    if (dragging && h.inPlot) setStep(h.k);
+    c.style.cursor = h.row && h.row.section ? "pointer" : "crosshair";
+    if (!T || !h.row || h.row.section || h.k < 0 || h.k >= n) { tip.style.display = "none"; return; }
+    const v = h.row.show ? h.row.show(h.k) : h.row.get(h.k), extra = h.row.extra ? h.row.extra(h.k) : "";
+    tip.innerHTML = `<b>${esc(h.row.label.trim())}</b><br>step ${h.k}: ${esc(v === null || v === undefined ? "unknown / none" : v)}${extra ? "<br>" + esc(extra) : ""}`;
+    tip.style.display = "block";
+    tip.style.left = Math.min(ev.clientX + 12, window.innerWidth - 300) + "px"; tip.style.top = (ev.clientY + 12) + "px";
+  });
+  c.addEventListener("mouseleave", () => tip.style.display = "none");
+  window.addEventListener("resize", () => { if (T) { sizeTimeline(); drawTimeline(); } });
+}
+
+// ---- the rules at this step --------------------------------------------------
+function renderRulesNow() {
+  const el = $("rulesNow");
+  if (!T.rules) { el.innerHTML = ""; return; }
+  const word = v => v === "T" ? '<span class="v word T">kept</span>' : v === "F" ? '<span class="v word F">broken</span>'
+    : v === "U" ? '<span class="v word U">not known</span>' : '<span class="muted">–</span>';
+  const any = T.rules.rules.some(r => r.commanded);
+  el.innerHTML = `<div class="now"><span class="h">rule</span><span class="h">${any ? "as commanded" : ""}</span><span class="h">as measured</span>` +
+    T.rules.rules.map(r => {
+      const whole = T.summary ? T.summary.truth[String(r.id)][t] : "U";
+      return `<span title="${esc(r.text)}">${esc(ruleName(r))}${r.role === "advice" ? ' <span class="chip">advice</span>' : ""}</span>` +
+        `<span>${r.commanded ? word(r.commanded.steps[t]) : ""}</span>` +
+        `<span>${r.measured.steps ? word(r.measured.steps[t]) : word(whole) + ' <span class="muted">from here on</span>'}</span>`;
+    }).join("") + `</div>`;
+}
+
+// ---- the task layer --------------------------------------------------------
+function renderLayer() {
+  const s = T.steps[t], L = s.layer, el = $("layer");
+  if (!L) { el.innerHTML = `<span class="muted">This run had no task: the rules were not switched by its stages, and there was no advice.</span>`; return; }
+  const prev = t > 0 ? T.steps[t - 1].layer : null;
+  const fl = Object.entries(L.fluents).sort((a, b) => (b[1] === true) - (a[1] === true) || a[0].localeCompare(b[0]));
+  el.innerHTML = `
+    <dl class="kv">
+      <dt>fingers</dt><dd>${esc(L.fingers ?? "– (settling)")}</dd>
+      <dt>held</dt><dd>${esc(L.held ?? "–")}</dd>
+      <dt>next step</dt><dd>${esc(L.pending ?? "–")}${L.instruction ? ` <span class="muted">“${esc(L.instruction)}”</span>` : ""}</dd>
+      <dt>plan</dt><dd class="plan">${L.plan.length ? L.plan.map(e => `<span>${esc(e)}</span>`).join("") : (L.done ? "done: the goal holds" : "–")}</dd>
+      <dt>inferred now</dt><dd>${L.happened.length ? esc(L.happened.join(", ")) : "–"}</dd>
+      <dt>doubts</dt><dd>${L.doubts.length ? esc(L.doubts.join("; ")) : "–"}</dd>
+      <dt>waiting on</dt><dd>${L.waiting.length ? esc(L.waiting.join(", ")) : "–"}</dd>
+    </dl>
+    ` + fold("facts", "every fact the task layer tracks (its fluents)", `
+    <div class="row" style="margin-top:8px"><input type="text" id="fluentFilter" placeholder="filter facts" value="${esc(window._ff || "")}"></div>
+    <div class="scroll"><table><tr><th>fact</th><th>value</th></tr>
+      ${fl.filter(([f]) => !window._ff || f.includes(window._ff)).map(([f, v]) =>
+        `<tr${prev && prev.fluents[f] !== v ? ' class="changed"' : ""}><td>${esc(f)}</td><td>${badge(letter(v))}</td></tr>`).join("")}
+    </table></div>`);
+  const input = $("fluentFilter");
+  if (input) input.oninput = () => { window._ff = input.value; renderLayer(); const i = $("fluentFilter"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+}
+
+// ---- the rules tree --------------------------------------------------------
+const OPS = {and: "∧", or: "∨", not: "¬", G: "G", F: "F", U: "U", rule: "⇒", atom: "", const: ""};
+function buildTree() {
+  const tree = T.header.tree, holder = $("tree");
+  treeNodes = [];
+  const make = (id, depth) => {
+    const node = tree.nodes[id];
+    const truth = T.summary ? T.summary.truth[String(id)] : "";
+    const always = truth && !/[FU]/.test(truth);
+    const iv = node.lo !== undefined && (node.lo !== 0 || node.hi !== null) ? `[${node.lo},${node.hi ?? "∞"}]` : "";
+    const head = `<span class="v U" data-id="${id}">U</span> <span class="op">${OPS[node.op]}${iv}</span>` +
+      `<span class="txt" title="${esc(node.text)}">${esc(node.op === "atom" || node.op === "const" ? node.text :
+        node.text.length > 90 ? node.text.slice(0, 89) + "…" : node.text)}</span><span class="m" data-m="${id}"></span>`;
+    let el;
+    if (node.children.length) {
+      el = document.createElement("details");
+      if (depth < 2) el.open = true;
+      el.innerHTML = `<summary>${head}</summary>`;
+      for (const c of node.children) el.appendChild(make(c, depth + 1));
+    } else {
+      el = document.createElement("div");
+      el.className = "leaf"; el.innerHTML = head;
+    }
+    el.dataset.always = always ? "1" : "";
+    treeNodes.push({id, el, node});
+    return el;
+  };
+  holder.innerHTML = "";
+  holder.appendChild(make(tree.root, 0));
+}
+function renderTree() {
+  const hide = $("hideTrue").checked, s = T.steps[t];
+  for (const {id, el, node} of treeNodes) {
+    const v = T.summary ? T.summary.truth[String(id)][t] : "U";
+    const b = el.querySelector(`[data-id="${id}"]`);
+    b.className = "v " + v; b.textContent = v;
+    el.classList.toggle("hidden", hide && el.dataset.always === "1" && id !== T.header.tree.root);
+    if (node.op === "atom") {
+      const a = s.atoms[node.atom];
+      el.querySelector(`[data-m="${id}"]`).textContent = a ? `now ${letter(a.value)}, margin ${num(a.margin)}` : "";
+    }
+  }
+}
+
+// ---- monitor and routing ---------------------------------------------------
+function renderMonitor() {
+  const s = T.steps[t], m = s.monitor, F = id => T.formulas[String(id)];
+  const route = s.routing.map(c => `<tr><td>${esc(F(c.formula))}</td><td>${c.guidance ? '<span class="chip on">guidance</span>' : ""}
+      ${c.goals.map(g => `<span class="chip">goal: ${esc(g)}</span>`).join("")}
+      ${!c.guidance && !c.goals.length ? '<span class="chip">watched</span>' : ""}</td></tr>`).join("");
+  $("monitor").innerHTML = `
+    <dl class="kv"><dt>this step</dt><dd>${m.violated ? '<span class="v word F">a rule is broken, as measured</span> the monitor starts again from the full rules' : "nothing broken, as measured"}</dd>
+      <dt>steps with a rule broken, so far</dt><dd>${m.violations}</dd></dl>
+    <div class="muted" style="margin-top:6px">what the rules still ask for after this step${m.before !== m.after ? " (changed)" : ""}:</div>
+    <div class="mono">${esc(F(m.after))}</div>
+    <div class="muted" style="margin-top:6px">each part of it, and the layer that takes it (guidance steers the plan; a goal is left to the policy; the rest is only watched):</div>
+    <div class="scroll"><table>${route || '<tr><td class="muted">nothing owed</td></tr>'}</table></div>`;
+}
+
+// ---- guidance --------------------------------------------------------------
+function renderGuidance() {
+  const s = T.steps[t], g = s.sampler, el = $("guidance"), F = id => T.formulas[String(id)];
+  if (!g.called) { el.innerHTML = `<span class="muted">The policy did not sample a plan at this step: the action comes from an earlier one.</span>`; return; }
+  const before = window._before || false;
+  const cols = [];
+  if (g.policy) cols.push({label: "own", score: g.policy, title: "the policy's own chunk, same noise, no guidance"});
+  (g.denoise || []).forEach((d, i) => {
+    if (before) cols.push({label: `t=${num(d.t, 1)} ⟵`, score: d.before, title: "estimate before the repair"});
+    cols.push({label: `t=${num(d.t, 1)}`, score: d.after, title: `estimate after the repair${d.changed ? "" : " (unchanged)"}`});
+  });
+  cols.push({label: "final", score: g.final, title: "the chunk that came out"});
+  const ids = [...new Set(cols.flatMap(c => Object.keys(c.score.margins)))];
+  const cell = v => v === undefined ? "<td>–</td>" : `<td class="${v < 0 ? "neg" : "pos"}">${num(v)}</td>`;
+  const stats = Object.entries(g.stats || {}).map(([k, v]) => `${k} ${typeof v === "number" ? num(v) : v}`).join(" · ");
+  const did = (g.stats || {}).shield, refused = g.refused || {};
+  const blamed = Object.entries(refused).filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1]);
+  const culprits = blamed.filter(([, v]) => v < 0).length ? blamed.filter(([, v]) => v < 0) : blamed.slice(0, 1);
+  const ownBroke = g.policy ? ids.filter(id => g.policy.margins[id] < 0) : [];
+  const outBroke = ids.filter(id => g.final.margins[id] < 0);
+  el.innerHTML = `
+    <dl class="kv"><dt>guidance</dt><dd>${!g.guided ? "did not run (the policy alone, or nothing it can steer is owed)"
+        : !g.policy ? "ran" : ownBroke.length ? `changed the plan: the policy's own broke ${plural(ownBroke.length, "rule")}` : "ran, with nothing to change: the policy's own plan kept every rule"}</dd>
+      <dt>the plan that went out</dt><dd>${outBroke.length || g.final.loss > 0 ? `<span class="v word F">still breaks ${plural(outBroke.length, "rule")}</span>` : "keeps every rule guidance steers"}</dd>
+      <dt>the shield</dt><dd>${did === undefined || did === null ? "off" : did === 0 ? "let the action through" :
+        `<span class="v word F">refused it</span> and ${esc(shieldDid(did))}` + (g.stats.slow ? ` (to ${g.stats.slow} of its length)` : "") +
+        (culprits.length ? `<br><span class="muted">for:</span> ${culprits.map(([id, v]) => `${esc(F(id))} <span class="muted">(lowest ${num(v)} along the step)</span>`).join("; ")}` : "")}</dd>
+      ${g.final.blocked.length ? `<dt>cannot be met in this plan</dt><dd>${esc(g.final.blocked.map(F).join("; "))}</dd>` : ""}
+      ${g.final.skipped.length ? `<dt>skipped (not perceived)</dt><dd>${esc(g.final.skipped.map(F).join("; "))}</dd>` : ""}</dl>
+    ` + (ids.length ? fold("margins", "each rule on the predicted path, through the repair", `
+    <div class="row" style="margin-top:6px"><label><input type="checkbox" id="showBefore"${before ? " checked" : ""}> also before each repair</label></div>
+    <div class="muted" style="margin:0 0 2px">How far each rule is from broken on the plan's predicted path (negative: broken; measured against the
+      margin guidance aims for; +∞: the rule does not apply now). “own”: the policy's plan from the same noise without guidance;
+      then the estimate after each repair as the plan is sampled; “final”: the plan that went out.</div>
+    <div class="scroll"><table><tr><th>rule</th>${cols.map(c => `<th title="${esc(c.title)}">${esc(c.label)}</th>`).join("")}</tr>
+      ${ids.map(id => `<tr><td>${esc(F(id))}</td>${cols.map(c => cell(c.score.margins[id])).join("")}</tr>`).join("")}
+      <tr><td class="muted">loss</td>${cols.map(c => `<td>${num(c.score.loss)}</td>`).join("")}</tr></table></div>
+    <div class="muted" style="margin-top:4px">${esc(stats)}</div>`) : `<span class="muted">nothing went to guidance at this step.</span>`);
+  const box = $("showBefore");
+  if (box) box.onchange = () => { window._before = box.checked; renderGuidance(); };
+}
+
+// ---- policy and action -----------------------------------------------------
+function renderPolicy() {
+  const s = T.steps[t], g = s.sampler, el = $("policy");
+  const row = a => a.map(x => num(x, 3)).join("  ");
+  let chunk = "";
+  if (g.final && g.final.actions) {
+    const own = g.policy && g.policy.actions;
+    const k = Math.min(5, g.final.actions.length);
+    let diff = "";
+    if (own) diff = Math.max(...g.final.actions.flatMap((a, i) => a.map((x, j) => Math.abs(x - own[i][j])))).toFixed(4);
+    chunk = fold("chunk", `the first ${k} actions of the plan${own ? ", beside the policy's own" : ""}`, `
+      <table style="margin-top:6px">${g.final.actions.slice(0, k).map((a, i) => `<tr><td>${i}</td><td class="mono">${row(a)}</td></tr>` +
+        (own ? `<tr><td></td><td class="mono muted">${row(own[i])}</td></tr>` : "")).join("")}</table>
+      ${own ? `<div class="muted">largest change made by guidance and the shield over the plan: ${diff} (the policy's units)</div>` : ""}`);
+  }
+  const asked = g.final && g.final.path ? Math.hypot(...g.final.path[0].map((x, i) => x - s.world.ee[i])) : null;
+  const ownStep = g.policy && g.policy.path ? Math.hypot(...g.policy.path[0].map((x, i) => x - s.world.ee[i])) : null;
+  const moved = t + 1 < n ? Math.hypot(...T.steps[t + 1].world.ee.map((x, i) => x - s.world.ee[i])) : null;
+  el.innerHTML = `<dl class="kv"><dt>the step asked for</dt><dd>${asked === null ? "–" : cm(asked)}${ownStep === null ? "" : ` <span class="muted">(the policy's own: ${cm(ownStep)})</span>`}</dd>
+      <dt>the step the hand made</dt><dd>${moved === null ? "–" : cm(moved)}</dd>
+      <dt>action returned</dt><dd>${esc(row(Array.isArray(s.action[0]) ? s.action[0] : s.action))}</dd>
+      <dt>call took</dt><dd>${num(s.seconds * 1000, 0)} ms</dd>
+      <dt>hand</dt><dd>${esc(row(s.world.ee))}, opening ${num(s.world.opening, 3)}</dd>
+      ${Object.entries(s.notes || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? row(v) : v)}</dd>`).join("")}</dl>${chunk}`;
+}
+
+// ---- wiring ----------------------------------------------------------------
+$("slider").oninput = e => { stop(); setStep(+e.target.value); };
+$("first").onclick = () => { stop(); setStep(0); };
+$("last").onclick = () => { stop(); setStep(n - 1); };
+$("prev").onclick = () => { stop(); setStep(t - 1); };
+$("next").onclick = () => { stop(); setStep(t + 1); };
+$("prevChange").onclick = () => { stop(); jump(-1); };
+$("nextChange").onclick = () => { stop(); jump(1); };
+$("play").onclick = play;
+$("speed").onchange = () => { if (playing) { stop(); play(); } };
+$("showDenoise").onchange = drawScene;
+$("showConstant").onchange = () => { buildRows(); drawTimeline(); };
+$("hideTrue").onchange = renderTree;
+$("expandAll").onclick = () => treeNodes.forEach(({el}) => { if (el.tagName === "DETAILS") el.open = true; });
+$("collapseAll").onclick = () => treeNodes.forEach(({el}) => { if (el.tagName === "DETAILS") el.open = false; });
+document.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "INPUT" && ev.target.type === "text") return;
+  const k = ev.shiftKey ? 10 : 1;
+  if (ev.key === "ArrowRight") { stop(); setStep(t + k); }
+  else if (ev.key === "ArrowLeft") { stop(); setStep(t - k); }
+  else if (ev.key === "]") { stop(); jump(1); }
+  else if (ev.key === "[") { stop(); jump(-1); }
+  else if (ev.key === "Home") { stop(); setStep(0); }
+  else if (ev.key === "End") { stop(); setStep(n - 1); }
+  else if (ev.key === " ") play();
+  else return;
+  ev.preventDefault();
+});
+setupTimeline();
+init();
+</script>
+</body>
+</html>

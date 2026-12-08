@@ -1,0 +1,13 @@
+# Settings: the numbers that are the robot's and the simulator's, not a rule's (LIBERO's arm).
+# One line per predicate of the domain (rules/domain.txt); read by lechef.task.rulebook. A LIBERO session
+# (lechef.lerobot.libero) gives it to its rulebooks, with the policy's calibration when it has one.
+
+speed_limit: dt 0.05s               # LIBERO's control step: lets the monitor read the hand's speed
+within_reach: base -0.66 0.0        # the robot's base, x and y, in every LIBERO-Spatial scene
+
+# How the task layer reads the fingers (not a predicate: lechef.task.layer.GripperSense). The opening runs from 0
+# (closed) to 1 (open). Above open_above the fingers are open; at rest (changed by at most `rest` over `window`
+# steps) and below empty_below they have met on nothing; at rest in between, something keeps them apart.
+# From LIBERO recordings of SmolVLA: a held bowl leaves 0.045 to 0.17, closing on nothing 0.012.
+# reach: how far from an object's surface a grasp is believed without a doubt.
+gripper: empty_below 0.03, open_above 0.5, rest 0.01, window 5, reach 5cm

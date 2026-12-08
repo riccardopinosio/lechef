@@ -1,0 +1,17 @@
+# calibration/smolvla_libero.txt
+#
+# The numbers of the advice in rules/domain.txt for SmolVLA (lerobot/smolvla_libero) in LIBERO:
+# fitted on the policy's own successful, unguided episodes (LIBERO-Spatial tasks 0, 1, 3, 4 and 8), nothing
+# tuned by hand. They are this policy's: fit them again for another policy or another robot
+# (lechef-fit-advice, from traces of the policy running alone: lechef.records.fit).
+# A settings file: one line per advice predicate (lechef.task.rulebook.parse_settings; lechef.lerobot.libero
+# gives it to the session for this checkpoint).
+
+funnel: slope 1.0, height 5.5cm         # the most restrictive cone that admits 95% of the carries that ended in a placement
+over: radius 2.3cm                      # admits 95% of 14 successful releases (2.31 cm)
+closed: threshold 0.5                   # the commanded opening that counts as a release
+approach: rate 0.184, horizon 15        # admits 95% of 2549 15-step windows of 203 successful approaches (see below)
+
+# The approach rate was fitted with "held" read one control step late, and every run reported with these numbers
+# used 0.184. lechef-fit-advice on the same episodes, reading it at the step, gives 0.192 (2635 windows of 204
+# approaches); the difference is well inside the fit's bootstrap interval (0.13 to 0.30).

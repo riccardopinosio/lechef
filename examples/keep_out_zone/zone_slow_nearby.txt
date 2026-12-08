@@ -1,0 +1,21 @@
+# A keep-out zone in the carry path (LIBERO-Spatial task 6), plus a conditional rule written as a rule:
+# near the zone, move slowly. `while` is `G (condition => body)`: the condition is read along the planned motion and
+# never steered, so guidance cannot meet the rule by keeping the hand away.
+
+region zone: sphere, radius 3cm
+    centre: 0.120, 0.080, 1.090      # metres, world frame
+
+# The hand stays 5 cm from the zone's surface, always.
+clear: clear_of(zone, 5cm)
+constraint: G clear
+
+# What the hand carries stays 5 cm from it too, from the moment the fingers close on it and while it is held.
+constraint: forall x in graspable: while gripping(x) | holding(x): carried_clear_of(x, zone, 5cm)
+
+# The hand stays within 85 cm of the robot's base, measured horizontally.
+workspace: within_reach(85cm)
+constraint: G workspace
+
+# Within 15 cm of the zone's surface, the hand moves at most 0.7 cm per control step.
+slow: speed_limit(0.7cm)
+constraint: while !clear_of(zone, 15cm): slow

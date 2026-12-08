@@ -1,0 +1,54 @@
+# The library's own tests, against the built wheel: the pure-Python core with CPU PyTorch.
+# Nothing here needs LeRobot, LIBERO or a GPU; the episodes of examples/ are not run in CI.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:   # publish.yml runs these same tests and uploads the files they passed on
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          python-version: ${{ matrix.python }}
+          cache-dependency-glob: pyproject.toml
+      - name: Build the wheel and the source distribution
+        run: uv build --out-dir dist
+      - name: The metadata renders on PyPI
+        run: uvx twine check --strict dist/*
+      - name: Install the wheel in a fresh environment
+        run: |
+          uv venv --clear
+          uv pip install dist/*.whl pytest hypothesis \
+            --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+      - name: The wheel carries the rule files and the page
+        run: |
+          .venv/bin/python -c "
+          from lechef.task.layer import rules_path
+          from lechef.lerobot import calibration_path
+          from lechef.records.viewer import PAGE
+          assert rules_path('domain.txt').is_file() and rules_path('core/temporal_logic.txt').is_file()
+          assert calibration_path('smolvla_libero.txt').is_file() and PAGE.is_file()
+          "
+          .venv/bin/lechef-view --help > /dev/null
+          .venv/bin/lechef-calibrate --help > /dev/null
+          .venv/bin/lechef-fit-advice --help > /dev/null
+      - name: Tests (against the installed wheel, not the source tree)
+        run: .venv/bin/python -m pytest -q
+      - name: Keep the files that passed (one copy, from the 3.12 job)
+        if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

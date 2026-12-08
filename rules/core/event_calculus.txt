@@ -1,0 +1,155 @@
+# rules/core/event_calculus.txt
+#
+# The event calculus the task layer runs: what is true, and what comes next.
+# The engine is src/lechef/task/layer.py; the bridge into the temporal logic is
+# Domain.templates, TaskLayer.flags and Vocabulary.chunk_signals.
+#
+# This file is not loaded by the engine. It states the semantics the engine
+# implements, and tests/test_core.py checks it: one test per name below
+# (test_ec_<name>), and a test that fails if a name here has no test or a
+# test has no name here. Change the engine and this file together.
+#
+# Discrete time, one step per control step. Fluents and events are ground
+# (holding(akita_black_bowl_1)); a domain file says which exist, and what
+# each event requires and does.
+#
+# Notation: logic with explicit time.
+#   holds_at(f, t)      fluent f at step t: true, false, or unknown
+#   happens(e, t)       event e occurs between step t and step t+1
+#   requires(e, f, v)   e can occur only when f has value v
+#   initiates(e, f)     after e, f is true
+#   terminates(e, f)    after e, f is false
+#   releases(e, f)      after e, f is unknown: inertia no longer protects it
+#   observed(f, v, t)   the robot saw f with value v at step t
+#   recognised(e, t)    the robot's senses recognised e at step t (src/lechef/task/layer.py, TaskLayer.track)
+#   exogenous(e)        e happens to the robot (release, slip); it is never planned
+#   recognised_by(e)    the domain file names a recogniser for e (recognised by lechef.task.recognisers.recognise_grasp)
+#   observed_by(f)      the domain file names an observer for f (observed by lechef.task.observers.observe_resting_on)
+#   & | ! -> <->        as in the temporal logic; free variables are universal
+
+
+## What a domain file says (rules/domain.txt)
+
+definition translation:
+    # A role is a set of objects: the ones a task gives it ("object bowl: graspable"). Only a
+    # declared role ("role graspable") can be given or ranged over.
+    # An event block stands for these facts, for every grounding of its
+    # variables over the objects of their roles that meets its where-condition:
+    #   event e(x, y) for x in R, y in S where c:
+    #       requires l1, !l2       requires(e(x,y), l1, true), requires(e(x,y), l2, false)
+    #       initiates f            initiates(e(x,y), f)
+    #       terminates g           terminates(e(x,y), g)
+    #       releases h             releases(e(x,y), h)
+    # A fluent with * stands for every declared fluent with those other
+    # arguments: terminates on(x, *) is terminates(e, on(x, y)) for each y.
+    # A literal "l(o) for o in R where c" stands for one literal per such o.
+    # "exogenous event" adds exogenous(e).
+    event e(x) for x in R: requires l, initiates f    ->    forall x in R: requires(e(x), l, true) & initiates(e(x), f)
+
+definition knowable:
+    # Every event can be known: the robot recognises it happening, or one of
+    # the fluents it changes is observed. Checked when a domain file is read.
+    recognised_by(e) | (exists f: (initiates(e, f) | terminates(e, f) | releases(e, f)) & observed_by(f))
+
+
+## The initial state
+
+definition closed_world:
+    holds_at(f, 0) <-> f in facts                       # every fluent not stated true is false
+    # except a fluent the domain file declares "f: true unless g(*)": it starts as the absence of g.
+    # The file's own: "fluent handempty: true unless holding(*)".
+    holds_at(handempty, 0) <-> !exists x: holds_at(holding(x), 0)
+
+
+## Change
+
+axiom effect:
+    happens(e, t) & initiates(e, f) -> holds_at(f, t+1)
+
+axiom termination:
+    happens(e, t) & terminates(e, f) & !initiates(e, f) -> !holds_at(f, t+1)
+
+axiom release:
+    happens(e, t) & releases(e, f) & !terminates(e, f) & !initiates(e, f) -> holds_at(f, t+1) = unknown
+
+axiom effect_order:
+    # One event that does several things to the same fluent: initiates beats
+    # terminates, which beats releases. The guards in termination and release
+    # say this; Event.apply does it by applying releases, then terminates,
+    # then initiates.
+    initiates(e, f)  >  terminates(e, f)  >  releases(e, f)
+
+axiom inertia:
+    # A fluent keeps its value, unknown included, until an event changes it or
+    # it is observed. So a released fluent stays unknown until it is seen.
+    holds_at(f, t) = v & !changed(f, t) & !(exists w: observed(f, w, t+1)) -> holds_at(f, t+1) = v
+    where changed(f, t) <-> exists e: happens(e, t) & (initiates(e, f) | terminates(e, f) | releases(e, f))
+
+axiom observation:
+    # What is seen at a step is what holds then, over any effect arriving at that step.
+    observed(f, v, t) -> holds_at(f, t) = v
+
+definition clipped:
+    clipped(t1, f, t2) <-> exists e, t: t1 <= t < t2 & happens(e, t) & (terminates(e, f) | releases(e, f))
+
+axiom recognition_time:
+    # An event recognised at step t happened between the previous sample and
+    # this one, so its effects already hold at t. How an event is recognised
+    # (the fingers, the hand's position) is Python: it depends on the robot.
+    # A recogniser written the plain way is asked only about events that are
+    # possible at t, so an event whose preconditions fail is not recognised.
+    recognised(e, t) -> happens(e, t-1)
+
+
+## What comes next
+
+definition possible:
+    # An unknown precondition is not met.
+    possible(e, t) <-> forall f, v: requires(e, f, v) -> holds_at(f, t) = v
+
+definition plan:
+    # The shortest sequence of events e1 .. ek, none exogenous, such that each
+    # is possible after the ones before it and the goal holds after ek,
+    # starting from the state at t. Unknown fluents count as false: nothing is
+    # planned on a guess. The empty plan when the goal holds already; no plan
+    # when none exists within 8 events. Inside a plan an event's effects are
+    #   state' = (state - terminated) | initiated
+    # (planned events release nothing). Among equally short plans, the first
+    # found: events are tried object by object (by their first argument, in
+    # the order of its role), and for one object in the order of the blocks.
+    plan(t) = shortest [e1 .. ek] with !exogenous(ei) & possible(ei, after e1 .. e(i-1)) & goal(after ek)
+
+definition waiting:
+    # While a goal fluent is unknown (a bowl in mid-fall after a release) there
+    # is no plan: the layer waits for it to be observed.
+    (exists f: f in goal & holds_at(f, t) = unknown) -> plan(t) = none
+
+
+## The bridge into the temporal logic
+#
+# The task layer's beliefs reach rules as atoms. Their polarity comes from the
+# event calculus, not from a declaration (rules/core/temporal_logic.txt, polarity).
+
+definition bridge_fluent:
+    # Every fluent is an atom of the same name, a state (polarity throughout).
+    atom f at t = holds_at(f, t)
+
+definition bridge_pending:
+    # The next step of the plan, a state (throughout): it lasts until the
+    # narrative changes. Only for events that can be planned: an exogenous
+    # event is never pending, so it has no such atom.
+    atom pending_e at t <-> plan(t) = [e, ...]          for !exogenous(e)
+
+definition bridge_happens:
+    # An occurrence (polarity sometime): true at the step it is recognised,
+    # and only then. Only for events that are recognised: one known by its
+    # effects is never seen happening, so it has no such atom.
+    atom happens_e at t <-> recognised(e, t)            for recognised_by(e)
+
+definition bridge_chunk:
+    # Over a predicted chunk only the arm moves. A state atom keeps the value it
+    # has now, as a constant (+BIG or -BIG), so it switches a rule on or off
+    # without entering the margin; an occurrence does not happen (-BIG); only
+    # atoms with a margin (arm atoms) follow the predicted motion.
+    atom a over the chunk = +BIG if a holds now, -BIG if not      for a state atom
+    atom a over the chunk = -BIG                                  for an occurrence

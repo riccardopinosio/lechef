@@ -1,0 +1,19 @@
+# The same zone, plus a conditional rule: while something is held, move slowly.
+
+region zone: sphere, radius 3cm
+    centre: 0.120, 0.080, 1.090      # metres, world frame
+
+# The hand stays 5 cm from the zone's surface, always.
+clear: clear_of(zone, 5cm)
+constraint: G clear
+
+# What the hand carries stays 5 cm from it too, from the moment the fingers close on it and while it is held.
+constraint: forall x in graspable: while gripping(x) | holding(x): carried_clear_of(x, zone, 5cm)
+
+# The hand stays within 85 cm of the robot's base, measured horizontally.
+workspace: within_reach(85cm)
+constraint: G workspace
+
+# While an object is held, the hand moves at most 0.7 cm per control step (it usually moves 1 to 1.4).
+slow: speed_limit(0.7cm)
+constraint: forall x in graspable: while holding(x): slow

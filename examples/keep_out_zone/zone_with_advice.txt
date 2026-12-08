@@ -1,0 +1,28 @@
+# The keep-out zone of zone.txt, with advice in the same file.
+#
+# A rule under "constraint:" must hold: guidance steers by it first and the shield stops the arm for it.
+# "advice for EVENT(...)" is a hint: guidance follows it only as far as the constraints allow, and the shield
+# never stops the arm for it. It is written for a step of the task (here: placing x on y), and its variables are
+# that step's objects.
+#
+# The advice below is the one the library uses for "place" when a file gives none, written out so that it can be
+# changed. Advice for an event in this file replaces the library's for that event.
+
+region zone: sphere, radius 3cm
+    centre: 0.120, 0.080, 1.090      # metres, world frame
+
+# The hand stays 5 cm from the zone's surface, always.
+clear: clear_of(zone, 5cm)
+constraint: G clear
+
+# What the hand carries stays 5 cm from it too, from the moment the fingers close on it and while it is held.
+constraint: forall x in graspable: while gripping(x) | holding(x): carried_clear_of(x, zone, 5cm)
+
+# The hand stays within 85 cm of the robot's base, measured horizontally.
+workspace: within_reach(85cm)
+constraint: G workspace
+
+# While x is carried to y: stay above a cone over y's centre, be over the centre or get closer to it, and open the
+# fingers only over the centre. The cone, the centre's radius and the rate are the policy's own numbers (a settings file).
+advice for place(x, y):
+    while holding(x) & pending_place(x, y): funnel(x, y) & (over(x, y) | approach(x, y)) & (closed | over(x, y))

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+dist/
+build/
+# what the quickstart writes where it is run
+*.trace.jsonl
+*.trace.jsonl.gz
+/*.mp4

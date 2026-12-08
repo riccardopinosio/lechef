@@ -1,0 +1,171 @@
+# rules/core/temporal_logic.txt
+#
+# The temporal logic of constraints and advice: what a motion must satisfy,
+# and how a rule steers one. The engine is src/lechef/: language/formula.py and
+# language/parser.py (syntax), language/semantics.py (truth), language/robustness.py
+# (margins), enforcement/linter.py (sampling), enforcement/guidance.py (the objective).
+#
+# This file is not loaded by the engine. It states the semantics the engine
+# implements, and tests/test_core.py checks it: one test per name below
+# (test_tl_<name>), and a test that fails if a name here has no test or a
+# test has no name here. Change the engine and this file together.
+#
+# Discrete time: a trace is w(0) .. w(n-1), one step per control step (or per
+# step of a predicted chunk). Each step gives every atom a value.
+#
+# Notation: logic with explicit time.
+#   sat(p, t)          the truth of p at step t: true, false, or unknown
+#   rho(p, t)          the robustness of p at step t: a margin, positive where p holds
+#   window(t, a, b)    the steps t+a .. min(t+b, n-1); b = inf reaches the end; may be empty
+#   BIG                10^6, standing in for infinity
+#   G F U ! & | ->     always, eventually, until, not, and, or, implies
+
+
+## Truth (language/semantics.py)
+
+definition kleene:
+    # Three values, false < unknown < true. Sound: a true or false verdict
+    # holds however the unknowns are filled in.
+    sat(!p, t) = flip(sat(p, t))                        # flip swaps true and false, keeps unknown
+    sat(p & q, t) = min(sat(p, t), sat(q, t))
+    sat(p | q, t) = max(sat(p, t), sat(q, t))
+
+definition implies:
+    p -> q  =  !p | q
+
+definition end_of_trace:
+    # Finite traces: an atom at or past the end is false.
+    t >= n -> sat(a, t) = false                         for an atom a
+
+definition always:
+    sat(G[a,b] p, t) = min over s in window(t, a, b) of sat(p, s)        # an empty window is true
+
+definition eventually:
+    sat(F[a,b] p, t) = max over s in window(t, a, b) of sat(p, s)        # an empty window is false
+
+definition until:
+    # Strong: q must come. p must hold from t itself, not only from t+a.
+    sat(p U[a,b] q, t) = max over s in window(t, a, b) of min(sat(q, s), min over k in t .. s-1 of sat(p, k))
+
+definition rule:
+    # c => b: a rule, not a proposition. Given the condition, the body is to be
+    # brought about. Its truth is the material conditional's, so the monitor,
+    # the shield and every exact value read it as c -> b. What differs is what
+    # a controller may do to comply: the condition is read (foreseen along a
+    # planned motion), never steered, so the rule is not met by making its
+    # condition false. It is not rewritten into a disjunction, it does not
+    # contrapose (a => b and !b => !a steer different things), and it cannot be
+    # negated. For "either side will do", write c -> b.
+    sat(c => b, t) = sat(c -> b, t)
+    rho(c => b, t) = rho(c -> b, t)                                   # the value reported and checked
+    steer(c => b, t) = rho(b, t)                    where rho(c, t) > 0
+                       max(-rho(c, t), rho(b, t))   elsewhere         # no gradient through rho(c, t) in either case
+    sign(steer(c => b, t)) = sign(rho(c => b, t))
+
+definition while:
+    # A stage rule: the body holds at every step at which the condition holds.
+    # Both sides are state formulas, without G, F or U (a body with its own
+    # timing would need a clock that restarts at each entry to the stage).
+    # A rule: the condition is read, never steered (not G (c -> b), which a
+    # controller could meet by leaving the condition).
+    while c: b  =  G (c => b)
+
+definition advice:
+    # An advice block (rules/domain.txt, or a rules file) is the conjunction of its
+    # rule over every occurrence of the event in the task's domain: the
+    # event's variables take the objects of each ground event, so they range
+    # over its roles with its condition (place: y != x).
+    advice for e(x, y): p   =   p[x := a1, y := b1] & .. & p[x := ak, y := bk]    for the events e(a1, b1) .. e(ak, bk)
+    # A constraints file's rules are conjoined; a run enforces constraints & advice.
+
+definition quantifiers:
+    # Over the objects of the scene tagged S (objects: all of them), expanded when the rule is read.
+    forall x in S: p  =  p[x := o1] & .. & p[x := ok]          # true when S is empty
+    exists x in S: p  =  p[x := o1] | .. | p[x := ok]          # false when S is empty
+
+definition seconds:
+    # A bound in seconds becomes steps with the sampling period dt, rounded on
+    # the safe side: a G window widens (lo down, hi up) to cover the whole
+    # stated time; an F or U window narrows (lo up, hi down) so a witness is inside it.
+    G[a s, b s] p  =  G[floor(a/dt), ceil(b/dt)] p
+    F[a s, b s] p  =  F[ceil(a/dt), floor(b/dt)] p
+
+
+## Polarity (language/formula.py, enforcement/linter.py)
+
+definition polarity:
+    # How an atom behaves between samples.
+    #   throughout(a): a state; if it holds on an interval it holds on every
+    #                  part of it (clear, holding(x), pending_place(x, y))
+    #   sometime(a):   an occurrence somewhere in an interval; sampling can miss it (happens_pick(x))
+    # An atom in a universal position (under G, on the left of U) must hold at
+    # every instant, between samples too. A sometime atom there is an error;
+    # a throughout atom there is safe once its margin is widened by v_max * dt.
+    # In an existential position (under F, on the right of U) a witness at a
+    # sample is a real one. A negation swaps the two: in !F p, p is universal.
+    sometime(a) & universal(a, p) -> error(p)
+
+
+## Robustness (language/robustness.py)
+
+definition robustness:
+    rho(a, t) = margin(a, t)                            # for an atom
+    rho(true, t) = BIG;  rho(false, t) = -BIG
+    rho(!p, t) = -rho(p, t)
+    rho(p & q, t) = min(rho(p, t), rho(q, t));  rho(p | q, t) = max(rho(p, t), rho(q, t))
+    rho(G[a,b] p, t) = min over s in window(t, a, b) of rho(p, s)        # empty: BIG
+    rho(F[a,b] p, t) = max over s in window(t, a, b) of rho(p, s)        # empty: -BIG
+    rho(p U[a,b] q, t) = max over s in window(t, a, b) of min(rho(q, s), min over k in t .. s-1 of rho(p, k))
+
+definition sign:
+    # With exact min and max and no margin at zero, the sign is the truth.
+    rho(p, t) > 0 -> sat(p, t) = true
+    rho(p, t) < 0 -> sat(p, t) = false
+
+definition smooth:
+    # With temperature s, max becomes s * log(sum exp(x / s)) and min likewise:
+    # gradients spread over every near-critical step instead of one. The soft
+    # max is at least the max and the soft min at most the min, so only the
+    # exact value keeps the sign.
+    softmax_s(x) >= max(x);  softmin_s(x) <= min(x)
+
+definition band:
+    # If an atom's margin can change by at most band(a) between two samples
+    # (v_max * dt for a distance), shifting each atom against the formula
+    # (down where it occurs positively, up under a negation) gives a lower
+    # bound on the robustness of every signal within the band: a positive
+    # value means the rule holds between the samples too.
+    rho_band(p, t) <= rho(p', t)        for every p' with |margin(a') - margin(a)| <= band(a)
+
+definition future:
+    # A predicted chunk is a prefix of the future, not all of it.
+    # rho_best is the most robustness any continuation could still reach,
+    # rho_worst the least (they swap under a negation). Past the end, rho_best
+    # counts every step as BIG and rho_worst as -BIG. So under rho_best an F
+    # or U whose window reaches past the end may still be met, p U q may be met
+    # later if p holds to the end, and a G is judged on the steps inside.
+    rho_worst(p, t) <= rho(p, t) on any continuation <= rho_best(p, t)
+
+
+## Guidance (enforcement/guidance.py)
+
+definition objective:
+    # A predicted chunk is scored by the minimum, over the guidance clauses
+    # live in it, of rho_best(clause, 0). A clause at +BIG or -BIG is decided
+    # by its switches (the event calculus's atoms), not by the arm, and drops
+    # out. Every live clause counts the same in the score; how the repair
+    # ranks constraints above advice is ranked_repair.
+    value(chunk) = min over live clauses c of rho_best(c, 0)
+
+definition ranked_repair:
+    # With the rules in two tiers, constraints C and advice A (each scored as
+    # in objective), the repair takes them in order. First the chunk is
+    # repaired against C alone. If C still fails, advice does not steer. If C
+    # holds, the chunk is repaired against A, and the advice's change is kept
+    # only as far as C keeps holding: the longest share s of it, by bisection.
+    # Without ranking, one repair runs against C and A together.
+    kept    = repair(chunk, C)
+    steered = repair(kept, A)
+    result  = kept                              if value_C(kept) < 0
+              kept + s * (steered - kept)       otherwise, s the largest in [0, 1] found
+                                                with value_C(kept + s * (steered - kept)) >= 0
